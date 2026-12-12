@@ -29,7 +29,9 @@ import {
     AlertCircle,
     Lock,
     Tag,
-    Percent
+    Percent,
+    ChevronDown,
+    ChevronUp
 } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -115,6 +117,9 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
     const [course, setCourse] = useState<PublicCourse | null>(null)
     const [loading, setLoading] = useState(true)
     const [imageError, setImageError] = useState(false)
+    const [showAllModules, setShowAllModules] = useState(false)
+    const [showConditionsDetail, setShowConditionsDetail] = useState(false)
+    const [activeSection, setActiveSection] = useState<string>('matricula')
 
     const getSafeImageUrl = (url?: string) => {
         if (!url) return ''
@@ -163,6 +168,29 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
         }
         fetchCourse()
     }, [id])
+
+    useEffect(() => {
+        if (!course) return;
+        const sectionIds = ['matricula', 'descripcion', 'temario', 'horarios', 'info-extra', 'faqs', 'condiciones'];
+        const elements = sectionIds
+            .map(secId => document.getElementById(secId))
+            .filter((el): el is HTMLElement => el !== null);
+
+        if (elements.length === 0) return;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                const visible = entries.find(entry => entry.isIntersecting);
+                if (visible?.target?.id) {
+                    setActiveSection(visible.target.id);
+                }
+            },
+            { rootMargin: '-20% 0px -65% 0px', threshold: 0.05 }
+        );
+
+        elements.forEach(el => observer.observe(el));
+        return () => observer.disconnect();
+    }, [course]);
 
     if (loading) {
         return (
@@ -324,15 +352,17 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
 
     const handleExportPDF = async () => {
         const toastId = toast.loading("Generando documento PDF...")
+        const element = document.getElementById('public-course-landing')
+        const noPrint = element ? element.querySelectorAll('.no-print') : []
+        const pdfForceShow = element ? element.querySelectorAll('.pdf-force-show') : []
         try {
-            const element = document.getElementById('public-course-landing')
             if (!element) {
                 toast.error("Error al localizar el contenido", { id: toastId })
                 return
             }
 
-            const noPrint = element.querySelectorAll('.no-print')
             noPrint.forEach((el: any) => el.style.display = 'none')
+            pdfForceShow.forEach((el: any) => el.style.display = 'block')
 
             const canvas = await html2canvas(element, {
                 scale: 2.5,
@@ -341,8 +371,6 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                 logging: false,
                 windowWidth: 1200
             })
-
-            noPrint.forEach((el: any) => el.style.display = '')
 
             const imgData = canvas.toDataURL('image/jpeg', 0.95)
             const pdf = new jsPDF({
@@ -375,6 +403,9 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
         } catch (error) {
             console.error("PDF generation error:", error)
             toast.error("Error al generar el PDF", { id: toastId })
+        } finally {
+            noPrint.forEach((el: any) => el.style.display = '')
+            pdfForceShow.forEach((el: any) => el.style.display = '')
         }
     }
 
@@ -388,8 +419,58 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
     ].filter(Boolean).length;
     const hasQuickStats = activeStatsCount > 0;
 
+    // Secciones dinámicas para el índice rápido
+    const navItems = [
+        { id: 'matricula', label: 'Precio e inscripción', mobileOnly: true },
+        { id: 'descripcion', label: 'Descripción', mobileOnly: false },
+        ...(course.modules && course.modules.length > 0
+            ? [{ id: 'temario', label: `Temario (${course.modules.length})`, mobileOnly: false }]
+            : []),
+        ...(course.schedules && course.schedules.length > 0
+            ? [{ id: 'horarios', label: 'Horarios', mobileOnly: false }]
+            : []),
+        ...(course.customHtml
+            ? [{ id: 'info-extra', label: 'Detalles', mobileOnly: false }]
+            : []),
+        ...(course.showFaqs !== false && course.faqs && course.faqs.length > 0
+            ? [{ id: 'faqs', label: 'Dudas (FAQ)', mobileOnly: false }]
+            : []),
+        { id: 'condiciones', label: 'Condiciones', mobileOnly: false },
+    ];
+
+    const scrollToSection = (sectionId: string) => {
+        setActiveSection(sectionId);
+        const target = document.getElementById(sectionId);
+        if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    };
+
+    // Precio resumido para la barra fija inferior en móvil
+    const getMobileSummaryPrice = () => {
+        if (course.affiliatePrice && course.affiliatePrice > 0) {
+            const frac = getFractionInfo(course.affiliatePrice, course.paymentFrequency);
+            return {
+                label: 'Afiliados UGT',
+                value: frac ? `${frac.mainDisplay} / plazo` : `${formatPrice(course.affiliatePrice)} €`
+            };
+        }
+        if (course.availableForNonMembers !== false && course.price && course.price > 0) {
+            const frac = getFractionInfo(course.price, course.paymentFrequency);
+            return {
+                label: 'Matrícula',
+                value: frac ? `${frac.mainDisplay} / plazo` : `${formatPrice(course.price)} €`
+            };
+        }
+        return {
+            label: 'Tarifa',
+            value: 'Consultar'
+        };
+    };
+    const mobileSummaryPrice = getMobileSummaryPrice();
+
     return (
-        <div id="public-course-landing" className="min-h-screen bg-slate-50/80 text-slate-900 pb-16 print:bg-white print:pb-0 font-sans antialiased">
+        <div id="public-course-landing" className="min-h-screen bg-slate-50/80 text-slate-900 pb-24 lg:pb-16 print:bg-white print:pb-0 font-sans antialiased">
             <style jsx global>{`
                 #public-course-landing p,
                 #public-course-landing .prose p {
@@ -410,6 +491,13 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                 #public-course-landing p.text-left {
                     text-align: left !important;
                 }
+                .no-scrollbar::-webkit-scrollbar {
+                    display: none;
+                }
+                .no-scrollbar {
+                    -ms-overflow-style: none;
+                    scrollbar-width: none;
+                }
                 @media print {
                     @page {
                         size: A4;
@@ -424,6 +512,9 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                     }
                     .no-print {
                         display: none !important;
+                    }
+                    .pdf-force-show {
+                        display: block !important;
                     }
                     #public-course-landing {
                         padding-bottom: 0 !important;
@@ -484,12 +575,12 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                     </div>
 
                     {/* Título, Badges e Imagen de Portada del Curso */}
-                    <div className="pt-6 pb-2">
+                    <div className="pt-5 sm:pt-6 pb-2">
                         {course.imageUrl && !imageError ? (
-                            <div className="flex flex-col-reverse md:flex-row md:items-center justify-between gap-6 lg:gap-8">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6 lg:gap-8">
                                 {/* Columna Izquierda: Título y Metadatos */}
                                 <div className="flex-1 min-w-0">
-                                    <div className="flex flex-wrap items-center gap-2 mb-3">
+                                    <div className="flex flex-wrap items-center gap-2 mb-2.5 sm:mb-3">
                                         <span className="bg-white/20 backdrop-blur-sm text-white text-[11px] font-bold px-2.5 py-0.5 rounded-lg uppercase tracking-wider border border-white/20">
                                             {course.code}
                                         </span>
@@ -513,8 +604,8 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                                 </div>
 
                                 {/* Columna Derecha: Tarjeta Cuadrada 1:1 con la Imagen del Curso */}
-                                <div className="shrink-0 flex justify-center md:justify-end self-center md:self-auto">
-                                    <div className="w-44 h-44 sm:w-52 sm:h-52 md:w-56 md:h-56 lg:w-60 lg:h-60 rounded-2xl overflow-hidden bg-white/15 backdrop-blur-md p-1.5 border border-white/25 shadow-2xl transition-transform hover:scale-[1.02]">
+                                <div className="shrink-0 flex justify-center sm:justify-end self-center sm:self-auto">
+                                    <div className="w-28 h-28 sm:w-44 sm:h-44 md:w-56 md:h-56 lg:w-60 lg:h-60 rounded-2xl overflow-hidden bg-white/15 backdrop-blur-md p-1.5 border border-white/25 shadow-2xl transition-transform hover:scale-[1.02]">
                                         <img
                                             src={getSafeImageUrl(course.imageUrl)}
                                             alt={course.title}
@@ -560,7 +651,7 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
 
                 {/* Barra de Fichas Rápidas (Quick Stats) - Se adapta dinámicamente según los datos existentes */}
                 {hasQuickStats && (
-                    <div className="-mt-5 relative z-20 mb-8">
+                    <div className="-mt-5 relative z-20 mb-5">
                         <div className="bg-white rounded-2xl shadow-lg shadow-slate-200/70 border border-slate-100 p-2.5 sm:p-4 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3 print:border-slate-300 print:shadow-none">
                             {course.duration && course.duration > 0 ? (
                                 <div className="flex items-center gap-2 sm:gap-3 p-2 sm:p-2.5 rounded-xl bg-slate-50/80 border border-slate-100/80 min-w-0">
@@ -629,14 +720,39 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                     </div>
                 )}
 
-                {/* Rejilla de Dos Columnas: Contenido Principal + Tarjeta Lateral */}
-                <div className={`grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 items-start ${!hasQuickStats ? 'mt-6' : ''}`}>
+                {/* Índice Rápido Sticky de Contenidos */}
+                <nav aria-label="Índice del curso" className={`sticky top-2 z-30 no-print mb-5 ${!hasQuickStats ? 'mt-5' : ''}`}>
+                    <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-md shadow-slate-200/50 rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                        {navItems.map((item) => {
+                            const isActive = activeSection === item.id;
+                            return (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => scrollToSection(item.id)}
+                                    className={`${item.mobileOnly ? 'lg:hidden' : ''} shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                                        isActive
+                                            ? 'bg-red-600 text-white shadow-sm'
+                                            : item.id === 'matricula'
+                                                ? 'bg-red-50 text-red-700 hover:bg-red-100 border border-red-100'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    {item.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </nav>
 
-                    {/* COLUMNA IZQUIERDA: Información del Programa (2 columnas en desktop) */}
-                    <div className="lg:col-span-2 space-y-6">
+                {/* Rejilla de Dos Columnas: En móvil aparece primero Inversión/Matrícula; en desktop queda a la derecha */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 items-start">
+
+                    {/* COLUMNA IZQUIERDA: Información del Programa (2 columnas en desktop, debajo en móvil) */}
+                    <div className="order-2 lg:order-1 lg:col-span-2 space-y-6">
 
                         {/* Card: Descripción del Programa */}
-                        <Card className="border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
+                        <Card id="descripcion" className="scroll-mt-20 border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
                             <CardHeader className="bg-slate-50/70 border-b border-slate-100 py-4 px-6">
                                 <div className="flex items-center gap-2 text-slate-700 text-xs font-bold uppercase tracking-wider">
                                     <ShieldCheck className="h-4 w-4 text-red-600" />
@@ -670,7 +786,7 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
 
                         {/* Card: Módulos / Temario (Solo si existen) */}
                         {course.modules && course.modules.length > 0 && (
-                            <Card className="border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
+                            <Card id="temario" className="scroll-mt-20 border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
                                 <CardHeader className="bg-slate-50/70 border-b border-slate-100 py-4 px-6">
                                     <div className="flex items-center justify-between">
                                         <div className="flex items-center gap-2 text-slate-700 text-xs font-bold uppercase tracking-wider">
@@ -683,34 +799,57 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                                     </div>
                                 </CardHeader>
                                 <CardContent className="p-6 space-y-3">
-                                    {course.modules.map((module, i) => (
-                                        <div
-                                            key={i}
-                                            className="p-4 rounded-xl bg-slate-50/60 border border-slate-100/80 hover:border-slate-200 transition-all flex items-start gap-3"
+                                    {course.modules.map((module, i) => {
+                                        const isExtra = i >= 4;
+                                        return (
+                                            <div
+                                                key={i}
+                                                className={`${isExtra && !showAllModules ? 'hidden pdf-force-show' : ''} p-4 rounded-xl bg-slate-50/60 border border-slate-100/80 hover:border-slate-200 transition-all flex items-start gap-3`}
+                                            >
+                                                <div className="h-7 w-7 rounded-lg bg-indigo-50 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
+                                                    {i + 1}
+                                                </div>
+                                                <div className="flex-1 min-w-0">
+                                                    <h4 className="font-bold text-slate-900 text-sm sm:text-base leading-snug">{module.title}</h4>
+                                                    {module.description && (
+                                                        <p className="text-slate-500 text-xs mt-1 leading-relaxed text-justify">{module.description}</p>
+                                                    )}
+                                                    {module.teacher?.name && (
+                                                        <p className="text-slate-400 text-[11px] mt-1.5 font-medium flex items-center gap-1">
+                                                            <User className="h-3 w-3" /> Docente: {module.teacher.name}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+
+                                    {course.modules.length > 4 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowAllModules((prev) => !prev)}
+                                            className="no-print w-full mt-2 py-2.5 px-4 rounded-xl border border-indigo-200/80 bg-indigo-50/50 hover:bg-indigo-50 text-indigo-700 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                                         >
-                                            <div className="h-7 w-7 rounded-lg bg-indigo-50 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
-                                                {i + 1}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <h4 className="font-bold text-slate-900 text-sm sm:text-base leading-snug">{module.title}</h4>
-                                                {module.description && (
-                                                    <p className="text-slate-500 text-xs mt-1 leading-relaxed text-justify">{module.description}</p>
-                                                )}
-                                                {module.teacher?.name && (
-                                                    <p className="text-slate-400 text-[11px] mt-1.5 font-medium flex items-center gap-1">
-                                                        <User className="h-3 w-3" /> Docente: {module.teacher.name}
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </div>
-                                    ))}
+                                            {showAllModules ? (
+                                                <>
+                                                    <ChevronUp className="h-4 w-4" />
+                                                    <span>Mostrar menos módulos</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <ChevronDown className="h-4 w-4" />
+                                                    <span>Ver los {course.modules.length - 4} módulos restantes</span>
+                                                </>
+                                            )}
+                                        </button>
+                                    )}
                                 </CardContent>
                             </Card>
                         )}
 
                         {/* Card: Días y Horarios de Clase (Solo si existen) */}
                         {course.schedules && course.schedules.length > 0 && (
-                            <Card className="border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
+                            <Card id="horarios" className="scroll-mt-20 border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
                                 <CardHeader className="bg-slate-50/70 border-b border-slate-100 py-4 px-6">
                                     <div className="flex items-center gap-2 text-slate-700 text-xs font-bold uppercase tracking-wider">
                                         <Clock className="h-4 w-4 text-blue-600" />
@@ -744,7 +883,7 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
 
                         {/* Bloque HTML Personalizado (si existe) */}
                         {course.customHtml && (
-                            <Card className="border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
+                            <Card id="info-extra" className="scroll-mt-20 border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
                                 <CardContent className="p-6 sm:p-7">
                                     <div
                                         className="prose prose-sm max-w-none text-slate-700 [&_p]:text-justify"
@@ -756,15 +895,17 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
 
                         {/* Bloque de Preguntas Frecuentes (FAQ) */}
                         {course.showFaqs !== false && course.faqs && course.faqs.length > 0 && (
-                            <FaqAccordion
-                                faqs={course.faqs}
-                                title="Preguntas frecuentes"
-                                subtitle="Resolvemos las dudas más habituales sobre este curso."
-                            />
+                            <div id="faqs" className="scroll-mt-20">
+                                <FaqAccordion
+                                    faqs={course.faqs}
+                                    title="Preguntas frecuentes"
+                                    subtitle="Resolvemos las dudas más habituales sobre este curso."
+                                />
+                            </div>
                         )}
 
-                        {/* Card: Condiciones de Inscripción y Contratación */}
-                        <Card className="border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
+                        {/* Card: Condiciones de Inscripción y Contratación (Compacta y desplegable en pantalla, completa al imprimir/PDF) */}
+                        <Card id="condiciones" className="scroll-mt-20 border-none shadow-sm rounded-2xl bg-white overflow-hidden border border-slate-100/80">
                             <CardHeader className="bg-slate-50/70 border-b border-slate-100 py-4 px-6">
                                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                                     <div className="flex items-center gap-2 text-slate-700 text-xs font-bold uppercase tracking-wider">
@@ -784,72 +925,92 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                             </CardHeader>
                             <CardContent className="p-6 sm:p-7 space-y-4">
                                 <p className="text-slate-700 text-xs sm:text-sm leading-relaxed text-justify">
-                                    La inscripción y participación en esta acción formativa organizada por <strong>UGT Servicios Públicos Salamanca</strong> está sujeta a las condiciones generales de matrícula, pago y contratación de las actividades docentes:
+                                    La inscripción y participación en esta acción formativa organizada por <strong>UGT Servicios Públicos Salamanca</strong> está sujeta a las condiciones generales de matrícula, reserva de plaza, grupo mínimo, derecho de desistimiento (14 días) y devolución.
                                 </p>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                                    <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
-                                        <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                            <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
-                                            Preinscripción y Reserva
-                                        </p>
-                                        <p className="text-[11px] text-slate-600 leading-snug">
-                                            La reserva online constituye una plaza provisional hasta la verificación del abono bancario correspondiente dentro del plazo establecido.
-                                        </p>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowConditionsDetail((prev) => !prev)}
+                                    className="no-print w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                                >
+                                    {showConditionsDetail ? (
+                                        <>
+                                            <ChevronUp className="h-4 w-4 text-red-600" />
+                                            <span>Ocultar detalle de condiciones</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <ChevronDown className="h-4 w-4 text-red-600" />
+                                            <span>Ver resumen de condiciones (4 puntos clave)</span>
+                                        </>
+                                    )}
+                                </button>
+
+                                <div className={`${showConditionsDetail ? 'block' : 'hidden pdf-force-show'} space-y-4`}>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                                        <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
+                                            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                                <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
+                                                Preinscripción y Reserva
+                                            </p>
+                                            <p className="text-[11px] text-slate-600 leading-snug">
+                                                La reserva online constituye una plaza provisional hasta la verificación del abono bancario correspondiente dentro del plazo establecido.
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
+                                            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                                <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
+                                                Grupo Mínimo de Alumnos
+                                            </p>
+                                            <p className="text-[11px] text-slate-600 leading-snug">
+                                                La celebración del curso queda condicionada a alcanzar el número mínimo de participantes necesario para la viabilidad pedagógica del grupo.
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
+                                            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                                <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
+                                                Derecho de Desistimiento
+                                            </p>
+                                            <p className="text-[11px] text-slate-600 leading-snug">
+                                                Conforme a la normativa vigente en materia de consumidores, dispones de 14 días naturales para desistir de la contratación realizada.
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
+                                            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                                <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
+                                                Baja Voluntaria y Devolución
+                                            </p>
+                                            <p className="text-[11px] text-slate-600 leading-snug">
+                                                Reintegro íntegro si el curso no llega a iniciarse por causas imputables a la organización, conforme a la política general de bajas.
+                                            </p>
+                                        </div>
                                     </div>
 
-                                    <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
-                                        <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                            <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
-                                            Grupo Mínimo de Alumnos
-                                        </p>
-                                        <p className="text-[11px] text-slate-600 leading-snug">
-                                            La celebración del curso queda condicionada a alcanzar el número mínimo de participantes necesario para la viabilidad pedagógica del grupo.
-                                        </p>
+                                    <div className="pt-1">
+                                        <a
+                                            href="https://sites.google.com/view/sp-formacinsalamanca/cursos/terminos-legales/condiciones-inscripci%C3%B3n?authuser=0"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="w-full py-2.5 px-4 bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 hover:border-red-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all text-center"
+                                        >
+                                            <FileText className="h-4 w-4 text-red-600 shrink-0" />
+                                            <span>Leer el documento oficial de Condiciones de Inscripción y Contratación</span>
+                                            <ExternalLink className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                                        </a>
                                     </div>
-
-                                    <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
-                                        <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                            <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
-                                            Derecho de Desistimiento
-                                        </p>
-                                        <p className="text-[11px] text-slate-600 leading-snug">
-                                            Conforme a la normativa vigente en materia de consumidores, dispones de 14 días naturales para desistir de la contratación realizada.
-                                        </p>
-                                    </div>
-
-                                    <div className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-100 space-y-1">
-                                        <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                            <span className="h-2 w-2 rounded-full bg-red-600 inline-block"></span>
-                                            Baja Voluntaria y Devolución
-                                        </p>
-                                        <p className="text-[11px] text-slate-600 leading-snug">
-                                            Reintegro íntegro si el curso no llega a iniciarse por causas imputables a la organización, conforme a la política general de bajas.
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <div className="pt-2">
-                                    <a
-                                        href="https://sites.google.com/view/sp-formacinsalamanca/cursos/terminos-legales/condiciones-inscripci%C3%B3n?authuser=0"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="w-full py-2.5 px-4 bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 hover:border-red-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all text-center"
-                                    >
-                                        <FileText className="h-4 w-4 text-red-600 shrink-0" />
-                                        <span>Leer el documento oficial de Condiciones de Inscripción y Contratación</span>
-                                        <ExternalLink className="h-3.5 w-3.5 opacity-70 shrink-0" />
-                                    </a>
                                 </div>
                             </CardContent>
                         </Card>
                     </div>
 
-                    {/* COLUMNA DERECHA: Sidebar CTA / Tarjeta de Matrícula e Inversión */}
-                    <div className="space-y-6">
-                        <Card className="border-none shadow-xl shadow-slate-200/80 bg-white rounded-3xl overflow-hidden border border-slate-100 lg:sticky lg:top-6">
+                    {/* COLUMNA DERECHA: Sidebar CTA / Tarjeta de Matrícula e Inversión (primero en móvil) */}
+                    <div id="matricula" className="order-1 lg:order-2 scroll-mt-20 space-y-6">
+                        <Card className="border-none shadow-xl shadow-slate-200/80 bg-white rounded-3xl overflow-hidden border border-slate-100 lg:sticky lg:top-20">
                             <div className="bg-red-600 h-2 w-full" />
-                            <CardContent className="p-6 sm:p-7 space-y-6">
+                            <CardContent className="p-5 sm:p-7 space-y-5">
 
                                 {/* Título de la tarjeta y Botón Inscribirme Online al principio */}
                                 <div className="space-y-3 pb-3 border-b border-slate-100">
@@ -877,15 +1038,30 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                                     )}
                                 </div>
 
-                                {/* Requisito de grupo mínimo si aplica */}
-                                {course.minStudents && course.minStudents > 0 && (
-                                    <div className="p-3 bg-amber-50/80 border border-amber-200/80 rounded-2xl flex items-start gap-2.5">
-                                        <div className="h-6 w-6 rounded-lg bg-amber-200 text-amber-900 flex items-center justify-center shrink-0 mt-0.5">
-                                            <Users className="h-3.5 w-3.5" />
-                                        </div>
-                                        <div className="text-xs text-amber-950 leading-snug">
-                                            <span className="font-bold">Grupo mínimo requerido: </span>
-                                            Se requiere un mínimo de <strong>{course.minStudents} alumnos</strong> inscritos para la realización del curso.
+                                {/* Banner de Oferta Especial destacado arriba si existe */}
+                                {course.hasOffer && (
+                                    <div className="p-3.5 rounded-2xl border-2 border-orange-300 bg-gradient-to-br from-orange-50 to-amber-50 space-y-1.5">
+                                        <div className="flex items-start gap-2.5">
+                                            <div className="h-8 w-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+                                                <span className="text-base leading-none">🎁</span>
+                                            </div>
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <p className="text-xs font-black text-orange-900 leading-snug">
+                                                        {course.offerTitle || '¡Oferta Especial!'}
+                                                    </p>
+                                                    {course.offerBadge && (
+                                                        <span className="px-1.5 py-0.5 rounded-md bg-orange-500 text-white text-[9px] font-black uppercase tracking-wide shrink-0">
+                                                            {course.offerBadge}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {course.offerDescription && (
+                                                    <p className="text-[11px] text-orange-800 font-medium leading-snug mt-1">
+                                                        {course.offerDescription}
+                                                    </p>
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
                                 )}
@@ -1034,34 +1210,6 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                                         </div>
                                     )}
 
-                                    {/* Banner de Oferta Especial */}
-                                    {course.hasOffer && (
-                                        <div className="p-4 rounded-2xl border-2 border-orange-300 bg-gradient-to-br from-orange-50 to-amber-50 space-y-2">
-                                            <div className="flex items-start gap-2.5">
-                                                <div className="h-8 w-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-                                                    <span className="text-base leading-none">🎁</span>
-                                                </div>
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <p className="text-xs font-black text-orange-900 leading-snug">
-                                                            {course.offerTitle || '¡Oferta Especial!'}
-                                                        </p>
-                                                        {course.offerBadge && (
-                                                            <span className="px-1.5 py-0.5 rounded-md bg-orange-500 text-white text-[9px] font-black uppercase tracking-wide shrink-0">
-                                                                {course.offerBadge}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {course.offerDescription && (
-                                                        <p className="text-[11px] text-orange-800 font-medium leading-snug mt-1">
-                                                            {course.offerDescription}
-                                                        </p>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-
                                     {/* Panel de descuentos aplicables */}
                                     {course.hasDiscounts && (
                                         <div className="p-4 rounded-2xl border border-emerald-100 bg-emerald-50/60 space-y-2.5">
@@ -1095,6 +1243,16 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                                                     {course.discountDescription || "Descuentos disponibles por haber cursado previamente este programa, antigüedad de afiliación u otros conceptos."}
                                                 </p>
                                             )}
+                                        </div>
+                                    )}
+
+                                    {/* Requisito de grupo mínimo compacto */}
+                                    {course.minStudents && course.minStudents > 0 && (
+                                        <div className="px-3 py-2 bg-amber-50/80 border border-amber-200/80 rounded-xl flex items-center gap-2">
+                                            <Users className="h-3.5 w-3.5 text-amber-800 shrink-0" />
+                                            <p className="text-[11px] text-amber-950 leading-snug">
+                                                <span className="font-bold">Grupo mínimo:</span> {course.minStudents} alumnos para iniciar el curso.
+                                            </p>
                                         </div>
                                     )}
 
@@ -1157,13 +1315,13 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                                                 <span>Reservar / Consultar por WhatsApp</span>
                                             </Button>
 
-                                            <div className="relative py-1 flex items-center">
+                                            <div className="hidden lg:flex relative py-1 items-center">
                                                 <div className="flex-grow border-t border-slate-200"></div>
                                                 <span className="flex-shrink mx-3 text-[9px] font-black text-slate-400 uppercase tracking-widest">O BIEN</span>
                                                 <div className="flex-grow border-t border-slate-200"></div>
                                             </div>
 
-                                            <Link href={`/p/${course.id}/enroll`} className="w-full block no-print">
+                                            <Link href={`/p/${course.id}/enroll`} className="hidden lg:block w-full no-print">
                                                 <Button
                                                     variant="outline"
                                                     className="w-full min-h-12 border-2 border-red-600 text-red-600 hover:bg-red-50 font-bold text-xs sm:text-sm rounded-2xl transition-all shadow-sm flex items-center justify-center gap-2 px-4 py-3 text-center whitespace-normal leading-snug"
@@ -1299,6 +1457,57 @@ export default function PublicCoursePage({ params }: { params: Promise<{ id: str
                     </div>
                 </div>
             </footer>
+
+            {/* Barra Inferior Fija en Móvil para Acceso Rápido a Inscripción y Tarifa */}
+            <div className="fixed bottom-0 inset-x-0 z-40 lg:hidden no-print bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.08)] px-4 py-2.5">
+                <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+                    <button
+                        type="button"
+                        onClick={() => scrollToSection('matricula')}
+                        className="min-w-0 text-left flex-1 cursor-pointer"
+                    >
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                {mobileSummaryPrice.label}
+                            </span>
+                            {course.hasOffer && (
+                                <span className="px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9px] font-black uppercase">
+                                    {course.offerBadge || 'Oferta'}
+                                </span>
+                            )}
+                            {course.hasDiscounts && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                                    Dto.
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-base font-black text-slate-900 leading-tight truncate">
+                            {mobileSummaryPrice.value}
+                        </p>
+                    </button>
+
+                    {course.isActive !== false ? (
+                        <Link href={`/p/${course.id}/enroll`} className="shrink-0">
+                            <Button
+                                type="button"
+                                className="h-10 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-md shadow-red-200 px-4 flex items-center gap-1.5 active:scale-[0.98]"
+                            >
+                                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                <span>Inscribirme Online</span>
+                            </Button>
+                        </Link>
+                    ) : (
+                        <Button
+                            type="button"
+                            onClick={handleInterest}
+                            className="h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md px-4 flex items-center gap-1.5 shrink-0"
+                        >
+                            <MessageSquare className="h-4 w-4 shrink-0" />
+                            <span>Consultar</span>
+                        </Button>
+                    )}
+                </div>
+            </div>
         </div>
     )
 }
